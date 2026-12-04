@@ -1,5 +1,5 @@
 /** Version of this MCP server (and of the plugin that ships it: one plugin version = one server version). Raise both together. */
-export const PLUGIN_VERSION = '0.1.4';
+export const PLUGIN_VERSION = '0.1.5';
 
 /** Highest `schemaVersion` of the contract answer this server understands. */
 export const SUPPORTED_CONTRACT_SCHEMA = 1;

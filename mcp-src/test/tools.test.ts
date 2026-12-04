@@ -207,7 +207,7 @@ describe('recording an integration', () => {
 
   it('refuses paths that leave the repository', async () => {
     const c = await ctx();
-    for (const bad of ['../outside.txt', '/etc/passwd', 'a/../../b', 'C:\\Windows\\win.ini', '']) {
+    for (const bad of ['../outside.txt', '/etc/passwd', 'a/../../b', 'C:\\Windows\\win.ini', 'C:win.ini', '\\\\server\\share\\x', '\\Windows\\win.ini', '']) {
       await assert.rejects(call('servexa_record_integration', { managedFiles: [bad] }, c), { code: 'INVALID_INPUT' }, bad);
     }
     await assert.rejects(resolveInside(workspace, 'ok/../../x'), { code: 'INVALID_INPUT' });

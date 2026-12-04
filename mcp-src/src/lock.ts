@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, posix, relative, resolve, win32 } from 'node:path';
 import type { ContractAnswer, PublicContract } from './client.ts';
 import { ServexaError } from './errors.ts';
 import { PLUGIN_VERSION } from './version.ts';
@@ -59,7 +59,11 @@ export function workspaceDir(env: NodeJS.ProcessEnv = process.env): string {
 /** The absolute path of `rel` inside `root`, or an error. Nothing outside the workspace is ever read or written. */
 export async function resolveInside(root: string, rel: string): Promise<string> {
   if (typeof rel !== 'string' || rel.length === 0 || rel.length > 400 || rel.includes('\0')) throw new ServexaError('INVALID_INPUT', 'That is not a usable file path.');
-  if (isAbsolute(rel) || rel.split(/[\\/]/).includes('..')) throw new ServexaError('INVALID_INPUT', `"${rel}" must be a relative path inside the repository.`);
+  // Judged on every platform alike: the lock is committed and read on Windows and Linux checkouts, so a path that leaves the repository on
+  // either one (a drive letter, \\server\share, /etc/...) is refused on both.
+  if (posix.isAbsolute(rel) || win32.isAbsolute(rel) || /^[A-Za-z]:/.test(rel) || rel.split(/[\\/]/).includes('..')) {
+    throw new ServexaError('INVALID_INPUT', `"${rel}" must be a relative path inside the repository.`);
+  }
   const realRoot = await realpath(root);
   const target = resolve(realRoot, rel);
   // Resolve links on the deepest part that exists, so a symlinked directory cannot lead out.

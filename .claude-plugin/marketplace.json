@@ -9,7 +9,7 @@
       "name": "servexa",
       "source": "./plugins/servexa",
       "description": "Connect any application to Servexa and keep the integration current: /servexa:setup and /servexa:update, backed by an MCP server that reads the live contract of your Servexa deployment.",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "category": "integration"
     }
   ]
