@@ -11,6 +11,7 @@ Input: the repository root (your working directory) and, optionally, the audit r
 Search for, by name, route, table and UI text (English and common variants):
 - Support / help / ticket / issue / contact-us modules: routes, controllers, services, models, tables, components, menu entries.
 - Feature-request / suggestion / feedback / idea-board modules.
+- On the login, sign-up, forgot-password and activation/OTP screens: any "Can't access your account?" / "Having trouble signing in?" card, "Report an Issue" or "Chat with support" button or link, and any pre-login report form (all to be removed, A5a).
 - Chat or live-support widgets and any previous Servexa or Chatwoot code, including a `servexaintegrationforother.md` or `.claude/commands/*servexa*` file (note its `servexa-guide-revision` front matter if present), `SERVEXA_*` variables, `/integrations/` or `/public/pre-login-issues` calls.
 - The project's HTTP client, retry and secrets-loading pattern; where settings are stored and whether secrets are encrypted.
 - Where the signed-in user's identity lives (id, name, email) and how roles are modelled; whether a Super Admin role and an admin panel exist and where its settings pages and navigation live.

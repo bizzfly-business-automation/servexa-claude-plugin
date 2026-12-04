@@ -35,6 +35,21 @@ export interface IntegrationLock {
   integratedAt: string;
   managedFiles: ManagedFile[];
   decisions: Record<string, unknown>;
+  /** The application the docs token belonged to when this was recorded (its Servexa code and name). Absent in records written before 0.1.4 or
+   * against a Servexa that does not report it. `/servexa:status` compares it with the token in use, so a token of another application is caught. */
+  application?: ApplicationIdentity;
+}
+
+export interface ApplicationIdentity {
+  code: string;
+  name: string;
+}
+
+/** The application a capabilities answer names (Servexa revision 60 and later), or null. */
+export function applicationOf(capabilities: unknown): ApplicationIdentity | null {
+  const app = (capabilities as { application?: { code?: unknown; name?: unknown } } | null)?.application;
+  if (!app || typeof app.code !== 'string' || !app.code || typeof app.name !== 'string') return null;
+  return { code: app.code, name: app.name };
 }
 
 export function workspaceDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -125,7 +140,7 @@ export async function readSnapshot(root: string, rel: string = SNAPSHOT_FILE): P
 /** Writes the integration record and the contract snapshot for what the repository now implements. */
 export async function recordIntegration(
   root: string,
-  input: { answer: ContractAnswer; host: string; managedPaths: string[]; decisions?: Record<string, unknown>; now?: Date },
+  input: { answer: ContractAnswer; host: string; managedPaths: string[]; decisions?: Record<string, unknown>; now?: Date; application?: ApplicationIdentity | null },
 ): Promise<{ lock: IntegrationLock; missing: string[] }> {
   if (input.managedPaths.length > MAX_MANAGED_FILES) throw new ServexaError('INVALID_INPUT', `At most ${MAX_MANAGED_FILES} managed files can be recorded.`);
   const managedFiles: ManagedFile[] = [];
@@ -144,6 +159,7 @@ export async function recordIntegration(
     integratedAt: (input.now ?? new Date()).toISOString(),
     managedFiles,
     decisions: input.decisions ?? {},
+    ...(input.application ? { application: input.application } : {}),
   };
   await writeJsonInside(root, SNAPSHOT_FILE, { revision: input.answer.revision, contractHash: input.answer.contractHash, savedAt: lock.integratedAt, contract: input.answer.contract });
   await writeJsonInside(root, LOCK_FILE, lock);

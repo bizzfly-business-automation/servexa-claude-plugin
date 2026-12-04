@@ -25,13 +25,19 @@ Replace `bizzfly-business-automation/servexa-claude-plugin` with this repository
 
 ## Connect to your Servexa (once per application)
 
-1. In Servexa open **Applications > your application > Integration** and create a **Docs token** (read-only; it opens the integration documentation and nothing else). Copy it once.
-2. Set two variables where Claude Code starts - your shell profile, or `.claude/settings.local.json` under `"env"` (never commit that file):
+1. In Servexa open **Applications > your application > Integration** and create a **Docs token** (read-only; it opens the integration documentation and nothing else). Copy it once. Resending the credentials does not change it.
+2. Put two variables in **that application's repository**, in `.claude/settings.local.json` under `"env"` (never commit that file; keep it in `.gitignore`):
 
+```json
+{
+  "env": {
+    "SERVEXA_BASE_URL": "https://<your servexa>/api/v1",
+    "SERVEXA_GUIDE_TOKEN": "sgt_..."
+  }
+}
 ```
-SERVEXA_BASE_URL=https://<your servexa>/api/v1
-SERVEXA_GUIDE_TOKEN=sgt_...
-```
+
+   **A docs token belongs to one application.** Do not put it in your shell profile: every other repository would then use this application's token, and you would end up generating a new token each time you switch. Each repository keeps its own. `/servexa:status` says when the token belongs to another application than the one the repository recorded.
 
    `SERVEXA_API_KEY` is optional and only used by `servexa_verify_connection`.
 3. Restart Claude Code and run `/servexa:status`.
@@ -41,7 +47,7 @@ Never paste a token into the chat. The plugin never asks for one, never prints o
 ## What gets written in your repository
 
 - The code the commands generate, each file starting with a `servexa-managed` comment.
-- `.servexa/integration.json` (revision, contract hash, generated files with SHA-256, decisions) and `.servexa/contract.snapshot.json` (the contract at that moment). No secrets. **Commit both**: `/servexa:update` uses them to tell a hand edit from a generated file and to compute an exact diff.
+- `.servexa/integration.json` (the application it belongs to, revision, contract hash, generated files with SHA-256, decisions) and `.servexa/contract.snapshot.json` (the contract at that moment). No secrets. **Commit both**: `/servexa:update` uses them to tell a hand edit from a generated file and to compute an exact diff.
 - `SERVEXA-SETUP-REPORT.md` / `SERVEXA-UPDATE-REPORT.md`.
 
 ## CI check (optional)

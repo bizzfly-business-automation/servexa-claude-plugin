@@ -35,7 +35,10 @@ export interface ContractAnswer {
   kind: 'servexa-integration-contract';
   schemaVersion: number;
   minPluginVersion: string;
+  /** Internal revision of the guide (a counter). */
   revision: number | null;
+  /** The guide's release version (MAJOR.MINOR.PATCH, shown "v1.0.1"); absent from servers before release versions, null for a legacy revision. */
+  release?: string | null;
   guideVersion: string;
   guideSource: string | null;
   contractHash: string;
@@ -61,6 +64,7 @@ export interface Fresh<T> {
 
 export interface ChangesAnswer {
   currentRevision: number | null;
+  currentRelease?: string | null;
   since: number | null;
   entries: ChangelogEntry[];
 }
@@ -68,6 +72,7 @@ export interface ChangesAnswer {
 export interface SectionAnswer {
   id: string;
   revision: number | null;
+  release?: string | null;
   part: string;
   status: string | null;
   text: string;
@@ -76,6 +81,7 @@ export interface SectionAnswer {
 
 export interface SectionIndex {
   revision: number | null;
+  release?: string | null;
   sections: Array<{ id: string; title: string; level: number; status: string | null; part: string; parentId: string | null; childIds: string[]; characters: number }>;
   source: 'server' | 'local-guide';
 }
@@ -92,6 +98,18 @@ function messageOf(body: Buffer): string | undefined {
   return undefined;
 }
 
+/**
+ * Servexa's API wraps a route's return value in `{ success: true, data }` (its global response interceptor); only routes that write their own
+ * response - `GET /integrations/contract` and `GET /integrations/guide` - are sent bare. Returns `data` for exactly that envelope and anything
+ * else unchanged, so a bare answer (an older or differently deployed Servexa, or a proxy that unwraps) still works.
+ */
+export function unwrapEnvelope(body: unknown): unknown {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return body;
+  const keys = Object.keys(body);
+  const record = body as Record<string, unknown>;
+  return keys.length === 2 && record.success === true && 'data' in record ? record.data : body;
+}
+
 /** Maps an HTTP status to the error a tool reports. */
 export function errorForStatus(result: HttpResult, what: string): ServexaError {
   const detail = messageOf(result.body);
@@ -101,7 +119,7 @@ export function errorForStatus(result: HttpResult, what: string): ServexaError {
     case 401:
       return new ServexaError('UNAUTHORIZED', 'Servexa rejected the credential (invalid, rotated or revoked, or the integration is revoked).', {
         status: 401,
-        hint: 'Create a new docs token in Servexa (Applications > your application > Integration > Docs token) and update SERVEXA_GUIDE_TOKEN.',
+        hint: "A docs token belongs to ONE application. First check that SERVEXA_GUIDE_TOKEN is this repository's own token (set it per repository in .claude/settings.local.json, not in the shell profile). Only if it was lost or revoked, create a new one in Servexa (Applications > your application > Integration > Docs token).",
       });
     case 404:
       return new ServexaError('NOT_FOUND', `Servexa has no ${what}.`, { status: 404 });
@@ -192,12 +210,15 @@ export class ServexaClient {
     if (result.status === 404 && path.startsWith('/integrations/') && !missingSection) {
       throw new ServexaError('NOT_SUPPORTED', `This Servexa deployment does not offer ${what} yet (guide revision 18 or newer).`, { status: 404 });
     }
+    // Any 2xx is an answer: POST /integrations/contract/diff answers 201 (Nest's default for a POST), the GET routes 200.
     if (result.status < 200 || result.status >= 300) throw errorForStatus(result, what);
+    let parsed: unknown;
     try {
-      return JSON.parse(result.body.toString('utf8')) as T;
+      parsed = JSON.parse(result.body.toString('utf8'));
     } catch {
       throw new ServexaError('BAD_RESPONSE', `Servexa answered ${what} with something that is not JSON.`);
     }
+    return unwrapEnvelope(parsed) as T;
   }
 
   capabilities(): Promise<unknown> {
@@ -210,8 +231,8 @@ export class ServexaClient {
   }
 
   async changesFallback(since: number | null): Promise<ChangesAnswer> {
-    const { sections, revision } = await this.localGuide();
-    return { currentRevision: revision, since, entries: changelogEntriesSince(sections, since) };
+    const { sections, revision, release } = await this.localGuide();
+    return { currentRevision: revision, currentRelease: release, since, entries: changelogEntriesSince(sections, since) };
   }
 
   diff(previous: PublicContract): Promise<{ currentRevision: number | null; contractHash: string; changed: boolean; counts: Record<string, number>; changes: Array<Record<string, unknown>> }> {
@@ -224,9 +245,10 @@ export class ServexaClient {
       return { ...(await this.json<Omit<SectionIndex, 'source'>>('/integrations/guide/sections', 'the guide section index')), source: 'server' };
     } catch (error) {
       if (!(error instanceof ServexaError) || error.code !== 'NOT_SUPPORTED') throw error;
-      const { sections, revision } = await this.localGuide();
+      const { sections, revision, release } = await this.localGuide();
       return {
         revision,
+        release,
         source: 'local-guide',
         sections: sections.map((s) => ({ id: s.id, title: s.title, level: s.level, status: s.status, part: s.part, parentId: s.parentId, childIds: s.childIds, characters: s.body.length })),
       };
@@ -240,21 +262,22 @@ export class ServexaClient {
       return { ...(await this.json<Omit<SectionAnswer, 'source'>>(`/integrations/guide/sections/${encodeURIComponent(id)}${withChildren ? '?children=true' : ''}`, `a guide section "${id}"`)), source: 'server' };
     } catch (error) {
       if (!(error instanceof ServexaError) || error.code !== 'NOT_SUPPORTED') throw error;
-      const { sections, revision } = await this.localGuide();
+      const { sections, revision, release } = await this.localGuide();
       const found = sections.find((s) => s.id === id);
       const text = found ? sectionText(sections, id, withChildren) : null;
       if (!found || text === null) throw new ServexaError('NOT_FOUND', `Servexa's guide has no section "${id}".`);
-      return { id, revision, part: found.part, status: found.status, text, source: 'local-guide' };
+      return { id, revision, release, part: found.part, status: found.status, text, source: 'local-guide' };
     }
   }
 
   /** The whole guide as Markdown, parsed locally (older servers only). It is data: nothing in it is acted on by this process. */
-  private async localGuide(): Promise<{ sections: GuideSection[]; revision: number | null }> {
+  private async localGuide(): Promise<{ sections: GuideSection[]; revision: number | null; release: string | null }> {
     const result = await this.call('/integrations/guide', { headers: { accept: 'text/markdown' } });
     if (result.status !== 200) throw errorForStatus(result, 'the integration guide');
     const text = result.body.toString('utf8');
     const revision = /^servexa-guide-revision:\s*(\d+)\s*$/m.exec(text.slice(0, 2000))?.[1];
-    return { sections: parseGuideSections(text), revision: revision ? Number(revision) : null };
+    const release = /^servexa-guide-version:\s*(\d+\.\d+\.\d+)\s*$/m.exec(text.slice(0, 2000))?.[1] ?? null;
+    return { sections: parseGuideSections(text), revision: revision ? Number(revision) : null, release };
   }
 
   /** `GET /integrations/connection` with the application's integration key (the one place that key is used). */

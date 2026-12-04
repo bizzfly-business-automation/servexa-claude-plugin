@@ -118,4 +118,3 @@ export async function tempDir(prefix = 'servexa-mcp-test-'): Promise<string> {
 export async function testConfig(baseUrl: string, overrides: Partial<Config> = {}): Promise<Config> {
   return { baseUrl, host: new URL(baseUrl).host, docsCredential: TOKEN, credentialKind: 'guide-token', apiKey: undefined, cacheDir: await tempDir('servexa-cache-'), timeoutMs: 3000, maxResponseBytes: 8 * 1024 * 1024, ...overrides };
 }
-

@@ -3,7 +3,9 @@ import type { Config } from './config.ts';
 import { ServexaClient } from './client.ts';
 import type { ContractAnswer, OpenApiDocument, PublicContract, PublicRoute } from './client.ts';
 import { ServexaError } from './errors.ts';
-import { checkManagedFiles, compareToLock, readLock, readSnapshot, recordIntegration, workspaceDir } from './lock.ts';
+import { applicationOf, checkManagedFiles, compareToLock, readLock, readSnapshot, recordIntegration, workspaceDir } from './lock.ts';
+import { judgeIntegratedRevision, runningRevisionOf, scanIntegratedRevision } from './revision-check.ts';
+import type { RevisionVerdict } from './revision-check.ts';
 import { exampleFor, validatePayload } from './schema.ts';
 import type { Schema } from './schema.ts';
 import { PLUGIN_VERSION } from './version.ts';
@@ -132,6 +134,16 @@ function ctxFor(ctx: ToolContext): { config: Config; client: ServexaClient; work
 
 const freshness = (fresh: { stale: boolean; ageSeconds: number | null }) => ({ stale: fresh.stale, ageSeconds: fresh.ageSeconds, ...(fresh.stale ? { warning: 'Servexa could not be reached; this is the last saved copy.' } : {}) });
 
+/**
+ * Rule 12: does the code send X-Servexa-Integrated-Revision from one constant equal to the recorded revision, and has Servexa seen it from the
+ * running backend? A failed capabilities read (or an older Servexa without `runningRevision`) leaves `running` null: the code check still runs.
+ */
+async function integratedRevisionVerdict(client: ServexaClient, workspace: string, recordedRevision: number | null): Promise<RevisionVerdict & { runningKnown: boolean }> {
+  const [scan, capabilities] = await Promise.all([scanIntegratedRevision(workspace), client.capabilities().catch(() => null)]);
+  const running = runningRevisionOf(capabilities);
+  return { ...judgeIntegratedRevision(scan, recordedRevision, running), runningKnown: running !== null };
+}
+
 const emptyObject = { type: 'object', properties: {}, additionalProperties: false } as const;
 const areaProperty = { type: 'string', enum: [...AREAS], description: 'Part of the integration. Default all.' } as const;
 
@@ -140,7 +152,7 @@ export const TOOLS: ToolDefinition[] = [
     name: 'servexa_status',
     title: 'Servexa status',
     description:
-      'Check the connection to Servexa and compare this repository with it: server revision, contract hash, minimum plugin version, whether the answer is stale, and (when .servexa/integration.json exists) whether the repository is current or behind. Call this first.',
+      'Check the connection to Servexa and compare this repository with it: server revision, contract hash, minimum plugin version, whether the answer is stale, and (when .servexa/integration.json exists) whether the repository is current or behind, plus `integratedRevision`: whether the code sends X-Servexa-Integrated-Revision from one constant equal to the recorded revision and whether Servexa has seen it from the running backend. "current" with an `integratedRevision.state` other than "ok" is NOT up to date. Call this first.',
     inputSchema: emptyObject,
     readOnly: true,
     handler: async (_args, ctx) => {
@@ -154,12 +166,27 @@ export const TOOLS: ToolDefinition[] = [
       const { config, client, workspace } = resolved;
       const fresh = await client.contract();
       const lock = await readLock(workspace);
+      const repository = compareToLock(lock, fresh.value);
+      // "current" in .servexa/integration.json is not enough: Servexa only knows what the deployed backend reports in the header.
+      const integratedRevision = lock ? await integratedRevisionVerdict(client, workspace, lock.integratedRevision) : null;
+      // Which application the docs token opens. A token is per application: one shared through the shell for several repositories opens the wrong one.
+      const tokenApplication = applicationOf(await client.capabilities().catch(() => null));
+      const credentialMismatch =
+        lock?.application && tokenApplication && lock.application.code !== tokenApplication.code
+          ? {
+              recorded: lock.application,
+              token: tokenApplication,
+              message: `This repository is recorded as "${lock.application.name}", but SERVEXA_GUIDE_TOKEN belongs to "${tokenApplication.name}".`,
+              hint: "A docs token is per application. Set this repository's own token in its .claude/settings.local.json (env), not in the shell profile; do not generate a new one if you still have it.",
+            }
+          : null;
       return {
         plugin: { version: PLUGIN_VERSION },
         configured: true,
         server: {
           host: config.host,
           credential: config.credentialKind === 'guide-token' ? 'read-only docs token' : 'integration key (a docs token is recommended: it cannot submit tickets)',
+          release: fresh.value.release ? `v${fresh.value.release}` : null,
           revision: fresh.value.revision,
           contractHash: fresh.value.contractHash,
           guideSource: fresh.value.guideSource,
@@ -167,8 +194,11 @@ export const TOOLS: ToolDefinition[] = [
           routes: fresh.value.contract.routes.length,
         },
         ...freshness(fresh),
-        repository: compareToLock(lock, fresh.value),
+        repository,
+        integratedRevision,
         verifyAvailable: Boolean(config.apiKey),
+        application: tokenApplication,
+        credentialMismatch,
       };
     },
   },
@@ -340,7 +370,8 @@ export const TOOLS: ToolDefinition[] = [
       const fresh = await client.contract();
       if (fresh.stale) throw new ServexaError('UNREACHABLE', 'Servexa cannot be reached, so the revision cannot be recorded reliably. Try again when it is reachable.');
       const decisions = args.decisions && typeof args.decisions === 'object' && !Array.isArray(args.decisions) ? (args.decisions as Record<string, unknown>) : {};
-      const { lock, missing } = await recordIntegration(workspace, { answer: fresh.value, host: config.host, managedPaths: args.managedFiles as string[], decisions });
+      const application = applicationOf(await client.capabilities().catch(() => null));
+      const { lock, missing } = await recordIntegration(workspace, { answer: fresh.value, host: config.host, managedPaths: args.managedFiles as string[], decisions, application });
       return { written: ['.servexa/integration.json', '.servexa/contract.snapshot.json'], integratedRevision: lock.integratedRevision, contractHash: lock.contractHash, managedFiles: lock.managedFiles.length, missingFiles: missing, ...(missing.length ? { warning: 'These paths do not exist and were not recorded.' } : {}) };
     },
   },
@@ -355,6 +386,19 @@ export const TOOLS: ToolDefinition[] = [
       const lock = await readLock(workspace);
       if (!lock) return { recorded: false, files: [], note: 'No .servexa/integration.json: nothing was recorded here.' };
       return { recorded: true, integratedRevision: lock.integratedRevision, files: await checkManagedFiles(workspace, lock) };
+    },
+  },
+  {
+    name: 'servexa_check_integrated_revision',
+    title: 'Check the reported revision (rule 12)',
+    description:
+      'Scans this repository for the SERVEXA_INTEGRATED_REVISION constant and the X-Servexa-Integrated-Revision header, compares the constant with the revision recorded in .servexa/integration.json, and reads what Servexa recorded from the running backend ("Running in production"). `state`: "ok", "fix-in-code" (the code must change) or "deploy" (the code is right; the running backend has not reported it). Each problem says which.',
+    inputSchema: emptyObject,
+    readOnly: true,
+    handler: async (_args, ctx) => {
+      const { client, workspace } = ctxFor(ctx);
+      const lock = await readLock(workspace);
+      return integratedRevisionVerdict(client, workspace, lock?.integratedRevision ?? null);
     },
   },
   {

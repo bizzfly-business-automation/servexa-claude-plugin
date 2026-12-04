@@ -48,7 +48,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const apiKey = env.SERVEXA_API_KEY?.trim() || undefined;
   if (!guideToken && !apiKey) {
     throw new ServexaError('NOT_CONFIGURED', 'No Servexa credential is set.', {
-      hint: 'Create a docs token in Servexa (Applications > your application > Integration > Docs token) and set it as SERVEXA_GUIDE_TOKEN.',
+      hint: "Set this application's docs token as SERVEXA_GUIDE_TOKEN in this repository's .claude/settings.local.json (env; never committed). A token is per application, so not in the shell profile. No token yet: Servexa > Applications > your application > Integration > Docs token.",
     });
   }
   if (guideToken && !guideToken.startsWith('sgt_')) {

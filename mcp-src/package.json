@@ -1,6 +1,6 @@
 {
   "name": "servexa-mcp",
-  "version": "0.1.0",
+  "version": "0.1.4",
   "private": true,
   "description": "Servexa integration MCP server. Source of the single file bundled into plugins/servexa/mcp/servexa-mcp.mjs; not published to a registry.",
   "type": "module",

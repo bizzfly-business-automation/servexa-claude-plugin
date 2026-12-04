@@ -136,13 +136,16 @@ export function sectionText(sections: GuideSection[], id: string, withChildren =
 }
 
 export interface ChangelogEntry {
+  /** Internal revision of the entry. */
   revision: number;
+  /** The release version its heading names (MAJOR.MINOR.PATCH, shown "v1.0.1"); null for a revision released before versions existed. */
+  release: string | null;
   date: string | null;
   /** The entry's text as written (Markdown). */
   body: string;
 }
 
-/** The `### Revision n — date` entries of the guide's changelog with n greater than `since` (all of them when null), newest first. */
+/** The `### Revision n — date[ — vX.Y.Z]` entries of the guide's changelog with n greater than `since` (all of them when null), newest first. */
 export function changelogEntriesSince(sections: GuideSection[], since: number | null): ChangelogEntry[] {
   const entries: ChangelogEntry[] = [];
   for (const section of sections) {
@@ -150,7 +153,8 @@ export function changelogEntriesSince(sections: GuideSection[], since: number | 
     if (!match || section.level !== 3) continue;
     const revision = Number(match[1]);
     if (since !== null && revision <= since) continue;
-    entries.push({ revision, date: match[2] ?? null, body: section.body });
+    const release = /[—–-]\s*v(\d+\.\d+\.\d+)\s*$/.exec(section.title)?.[1] ?? null;
+    entries.push({ revision, release, date: match[2] ?? null, body: section.body });
   }
   return entries.sort((a, b) => b.revision - a.revision);
 }

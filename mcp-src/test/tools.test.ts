@@ -3,7 +3,7 @@ import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { runCheck } from '../src/check.ts';
-import { ServexaClient } from '../src/client.ts';
+import { ServexaClient, unwrapEnvelope } from '../src/client.ts';
 import { compareToLock, readLock, resolveInside } from '../src/lock.ts';
 import { exampleFor, validatePayload } from '../src/schema.ts';
 import { TOOLS, areaOf, filterOpenApi, toolByName } from '../src/tools.ts';
@@ -16,6 +16,14 @@ let fake: Fake;
 let workspace: string;
 let answer = makeAnswer();
 let diffBody: unknown;
+/** true: answer the documentation routes inside `{ success: true, data }`, exactly as Servexa's global response interceptor sends them. */
+let wrapped = false;
+/** true: also serve GET /integrations/guide/sections[/:id] (otherwise the client falls back to the guide download). */
+let serveSections = false;
+/** What the fake Servexa says the running backend reported (`runningRevision` of capabilities); undefined = an older Servexa without it. */
+let running: unknown = undefined;
+/** The application the fake's docs token opens (`application` of capabilities); undefined = an older Servexa that does not say. */
+let tokenApp: { code: string; name: string } | undefined = undefined;
 
 async function ctx(extra: Partial<Parameters<typeof testConfig>[1]> = {}): Promise<ToolContext> {
   const config = await testConfig(fake.url, extra);
@@ -26,18 +34,30 @@ const call = async (name: string, args: Record<string, unknown>, context: ToolCo
 beforeEach(async () => {
   answer = makeAnswer();
   diffBody = undefined;
+  wrapped = false;
+  serveSections = false;
+  running = undefined;
+  tokenApp = undefined;
   workspace = await tempDir('servexa-ws-');
   fake = await startFake((req, res, seen) => {
     const url = (req.url ?? '').replace('/api/v1', '');
+    const answer2xx = (status: number, body: unknown) => json(res, status, wrapped ? { success: true, data: body } : body);
+    if (serveSections && url === '/integrations/guide/sections') {
+      return answer2xx(200, { revision: 18, release: '1.0.0', sections: [{ id: 'A9', title: 'A9. Authentication', level: 2, status: 'CONFIRMED', part: 'A', parentId: null, childIds: [], characters: 4 }] });
+    }
+    if (serveSections && url.startsWith('/integrations/guide/sections/')) {
+      if (url.startsWith('/integrations/guide/sections/A9')) return answer2xx(200, { id: 'A9', revision: 18, release: '1.0.0', part: 'A', status: 'CONFIRMED', text: '## A9. Authentication\nNine.' });
+      return json(res, 404, { success: false, data: null, message: 'No such guide section.', path: url, timestamp: '2026-10-29T00:00:00.000Z' }); // the API's exception filter shape
+    }
     if (url === '/integrations/connection') {
       if (seen.authorization !== `Bearer ${API_KEY}`) return json(res, 401, { message: 'Invalid integration API key' });
       return json(res, 200, { success: true, data: { connected: true, status: 'ACTIVE', project: { id: 'PROJECT-UUID', name: 'Dizola', code: 'DZ', prefix: 'DZ', integrationStatus: 'ACTIVE' } } });
     }
-    if (url === '/integrations/capabilities') return json(res, 200, { kind: 'servexa-integration-capabilities', publicIssueCode: 'pic_abc' });
-    if (url.startsWith('/integrations/contract/changes')) return json(res, 200, { currentRevision: 18, since: 17, entries: [{ revision: 18, date: '2026-10-27', body: 'eighteen' }] });
+    if (url === '/integrations/capabilities') return answer2xx(200, { kind: 'servexa-integration-capabilities', ...(tokenApp ? { application: { ...tokenApp, integrationStatus: 'ACTIVE', active: true } } : {}), publicIssueCode: 'pic_abc', ...(running === undefined ? {} : { runningRevision: running }) });
+    if (url.startsWith('/integrations/contract/changes')) return answer2xx(200, { currentRevision: 18, since: 17, entries: [{ revision: 18, date: '2026-10-27', body: 'eighteen' }] });
     if (url === '/integrations/contract/diff') {
       diffBody = JSON.parse(seen.body);
-      return json(res, 201, { currentRevision: 18, contractHash: 'sha256:contract18', changed: true, counts: { breaking: 1, behavioural: 0, additive: 0 }, changes: [{ severity: 'breaking', kind: 'route-removed', route: 'GET /integrations/old', text: 'route removed' }] });
+      return answer2xx(201, { currentRevision: 18, contractHash: 'sha256:contract18', changed: true, counts: { breaking: 1, behavioural: 0, additive: 0 }, changes: [{ severity: 'breaking', kind: 'route-removed', route: 'GET /integrations/old', text: 'route removed' }] });
     }
     contractHandler(() => answer)(req, res, seen);
   });
@@ -47,7 +67,7 @@ afterEach(async () => fake.close());
 describe('tool list', () => {
   it('has the documented tools, each with an object schema and a description', () => {
     assert.deepEqual(TOOLS.map((t) => t.name).sort(), [
-      'servexa_check_managed_files', 'servexa_example_request', 'servexa_get_capabilities', 'servexa_get_changes', 'servexa_get_contract', 'servexa_get_guide_section', 'servexa_get_openapi',
+      'servexa_check_integrated_revision', 'servexa_check_managed_files', 'servexa_example_request', 'servexa_get_capabilities', 'servexa_get_changes', 'servexa_get_contract', 'servexa_get_guide_section', 'servexa_get_openapi',
       'servexa_list_guide_sections', 'servexa_record_integration', 'servexa_status', 'servexa_validate_payload', 'servexa_verify_connection',
     ]);
     for (const tool of TOOLS) {
@@ -146,6 +166,25 @@ describe('status, changes and connection', () => {
 });
 
 describe('recording an integration', () => {
+  it('records which application the docs token opens, and status catches a token of another application', async () => {
+    tokenApp = { code: 'STAY', name: 'StayHive' };
+    const c = await ctx();
+    await call('servexa_record_integration', { managedFiles: [] }, c);
+    assert.deepEqual((await readLock(workspace))?.application, { code: 'STAY', name: 'StayHive' });
+    const same = await call('servexa_status', {}, c);
+    assert.deepEqual(same.application, { code: 'STAY', name: 'StayHive' });
+    assert.equal(same.credentialMismatch, null);
+
+    tokenApp = { code: 'SYN', name: 'Synqro' };
+    const other = await call('servexa_status', {}, c);
+    assert.match(other.credentialMismatch.message, /recorded as "StayHive", but SERVEXA_GUIDE_TOKEN belongs to "Synqro"/);
+    assert.match(other.credentialMismatch.hint, /settings\.local\.json/);
+
+    // An older Servexa that does not name the application: nothing is claimed.
+    tokenApp = undefined;
+    assert.equal((await call('servexa_status', {}, c)).credentialMismatch, null);
+  });
+
   it('writes the lock and the snapshot, hashes the managed files, and later tells hand edits apart', async () => {
     await mkdir(join(workspace, 'src'), { recursive: true });
     await writeFile(join(workspace, 'src', 'servexa.ts'), 'export const a = 1;\r\n');
@@ -222,6 +261,57 @@ describe('lock comparison and --check', () => {
   });
 });
 
+describe('the reported revision (rule 12)', () => {
+  const lock = (revision: number) => ({ schema: 1 as const, baseUrlHost: 'h', integratedRevision: revision, contractHash: 'sha256:contract18', pluginVersion: '0.1.0', integratedAt: 'x', managedFiles: [], decisions: {} });
+  const seen = { revision: 18, firstSeenAt: '2026-11-26T10:00:00.000Z', lastSeenAt: '2026-11-26T11:00:00.000Z', refusedValue: null, refusedAt: null };
+  const notSeen = { revision: null, firstSeenAt: null, lastSeenAt: null, refusedValue: null, refusedAt: null };
+  const client = `export const SERVEXA_INTEGRATED_REVISION = 18;\nexport const headers = { 'X-Servexa-Integrated-Revision': String(SERVEXA_INTEGRATED_REVISION) };\n`;
+
+  beforeEach(async () => {
+    await mkdir(join(workspace, '.servexa'));
+    await writeFile(join(workspace, '.servexa', 'integration.json'), JSON.stringify(lock(18)));
+    await mkdir(join(workspace, 'src'), { recursive: true });
+  });
+
+  it('a repository recorded "current" with no header in its code is not up to date', async () => {
+    await writeFile(join(workspace, 'src', 'servexa.ts'), 'export const callServexa = () => fetch("x");\n');
+    running = notSeen;
+    const status = await call('servexa_status', {}, await ctx());
+    assert.equal(status.repository.state, 'current');
+    assert.equal(status.integratedRevision.state, 'fix-in-code');
+    assert.deepEqual(status.integratedRevision.problems.map((p: { code: string }) => p.code), ['NO_CONSTANT', 'HEADER_NOT_SENT', 'RUNNING_NOT_REPORTED']);
+  });
+
+  it('right code that Servexa has not heard from yet says deploy; once seen it is ok', async () => {
+    await writeFile(join(workspace, 'src', 'servexa.ts'), client);
+    running = notSeen;
+    const before = await call('servexa_check_integrated_revision', {}, await ctx());
+    assert.equal(before.state, 'deploy');
+    assert.equal(before.constant.value, 18);
+    assert.deepEqual(before.headerFiles, ['src/servexa.ts']);
+    assert.deepEqual(before.problems.map((p: { code: string }) => p.code), ['RUNNING_NOT_REPORTED']);
+    running = seen;
+    const after = await call('servexa_check_integrated_revision', {}, await ctx({ cacheDir: await tempDir('servexa-cache-') }));
+    assert.equal(after.state, 'ok');
+    assert.deepEqual(after.problems, []);
+  });
+
+  it('a constant behind the record, an older running revision and a refused value are each named', async () => {
+    await writeFile(join(workspace, 'src', 'servexa.ts'), client.replace('= 18', '= 17'));
+    running = { ...seen, revision: 16, refusedValue: 'v2.10.2', refusedAt: '2026-11-26T12:00:00.000Z' };
+    const verdict = await call('servexa_check_integrated_revision', {}, await ctx());
+    assert.equal(verdict.state, 'fix-in-code');
+    assert.deepEqual(verdict.problems.map((p: { code: string }) => p.code), ['CONSTANT_DIFFERS_FROM_RECORD', 'RUNNING_REFUSED', 'RUNNING_OLDER']);
+  });
+
+  it('an older Servexa without runningRevision still checks the code', async () => {
+    await writeFile(join(workspace, 'src', 'servexa.ts'), client);
+    const verdict = await call('servexa_check_integrated_revision', {}, await ctx());
+    assert.equal(verdict.runningKnown, false);
+    assert.equal(verdict.state, 'ok');
+  });
+});
+
 describe('schema helpers', () => {
   const schemas = { A: { type: 'object', properties: { n: { type: 'integer', minimum: 1, maximum: 5 }, list: { type: 'array', items: { type: 'string' }, maxItems: 2 }, code: { type: 'string', pattern: '^[A-Za-z0-9._:-]{8,64}$' } }, required: ['n'], additionalProperties: false } };
   it('checks numbers, arrays and patterns', () => {
@@ -232,5 +322,50 @@ describe('schema helpers', () => {
   it('builds examples that satisfy the schema', () => {
     const example = exampleFor({ $ref: '#/components/schemas/A' }, schemas, true);
     assert.deepEqual(validatePayload(example, { $ref: '#/components/schemas/A' }, schemas), []);
+  });
+});
+
+describe('documentation routes inside Servexa\'s { success, data } envelope (how the API really answers them)', () => {
+  // Servexa runs the committed bundle against its real API in its own test suite.
+  const runAll = async () => {
+    const c = await ctx();
+    await mkdir(join(workspace, '.servexa'), { recursive: true });
+    await writeFile(join(workspace, '.servexa', 'contract.snapshot.json'), JSON.stringify({ contract: makeAnswer({ revision: 17 }).contract }));
+    return {
+      capabilities: await call('servexa_get_capabilities', {}, c),
+      changes: await call('servexa_get_changes', { since: 17 }, c),
+      index: await call('servexa_list_guide_sections', {}, c),
+      section: await call('servexa_get_guide_section', { id: 'A9' }, c),
+    };
+  };
+
+  it('gives the four affected tools the same results as a bare answer, including the 201 of contract/diff', async () => {
+    serveSections = true;
+    const bare = await runAll();
+    wrapped = true;
+    const enveloped = await runAll();
+    assert.deepEqual(enveloped, bare);
+    assert.equal(enveloped.capabilities.publicIssueCode, 'pic_abc');
+    assert.equal(enveloped.capabilities.success, undefined, 'the envelope is not passed on');
+    assert.equal(enveloped.changes.changelog[0].revision, 18);
+    assert.equal(enveloped.changes.diff.counts.breaking, 1);
+    assert.equal(enveloped.index.source, 'server');
+    assert.deepEqual(enveloped.index.sections.map((s: { id: string }) => s.id), ['A9']);
+    assert.equal(enveloped.section.text, '## A9. Authentication\nNine.');
+  });
+
+  it('reports an unknown section as NOT_FOUND from the API\'s error body (not as an older server)', async () => {
+    serveSections = true;
+    wrapped = true;
+    await assert.rejects(call('servexa_get_guide_section', { id: 'Z99' }, await ctx()), { code: 'NOT_FOUND' });
+  });
+
+  it('unwraps exactly the envelope and leaves any other body alone', () => {
+    assert.deepEqual(unwrapEnvelope({ success: true, data: { a: 1 } }), { a: 1 });
+    assert.deepEqual(unwrapEnvelope({ success: true, data: null }), null);
+    assert.deepEqual(unwrapEnvelope({ success: true, data: 1, extra: 2 }), { success: true, data: 1, extra: 2 });
+    assert.deepEqual(unwrapEnvelope({ success: false, data: 1 }), { success: false, data: 1 });
+    assert.deepEqual(unwrapEnvelope({ revision: 18 }), { revision: 18 });
+    assert.deepEqual(unwrapEnvelope([1]), [1]);
   });
 });
