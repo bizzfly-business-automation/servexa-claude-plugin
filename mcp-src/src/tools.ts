@@ -3,6 +3,8 @@ import type { Config } from './config.ts';
 import { ServexaClient } from './client.ts';
 import type { ContractAnswer, OpenApiDocument, PublicContract, PublicRoute } from './client.ts';
 import { ServexaError } from './errors.ts';
+import { credentialHome, withLocalCredentials } from './host.ts';
+import type { CredentialSource } from './host.ts';
 import { applicationOf, checkManagedFiles, compareToLock, readLock, readSnapshot, recordIntegration, workspaceDir } from './lock.ts';
 import { judgeIntegratedRevision, runningRevisionOf, scanIntegratedRevision } from './revision-check.ts';
 import type { RevisionVerdict } from './revision-check.ts';
@@ -127,9 +129,12 @@ export function filterOpenApi(doc: OpenApiDocument, wanted: Area): OpenApiDocume
   return { ...doc, paths, components: { schemas, securitySchemes: Object.fromEntries(Object.entries(doc.components.securitySchemes).filter(([name]) => schemes.has(name))) } };
 }
 
-function ctxFor(ctx: ToolContext): { config: Config; client: ServexaClient; workspace: string } {
-  const config = ctx.config ?? loadConfig(ctx.env);
-  return { config, client: ctx.client ?? new ServexaClient(config), workspace: ctx.workspace ?? workspaceDir(ctx.env) };
+function ctxFor(ctx: ToolContext): { config: Config; client: ServexaClient; workspace: string; credentialSource: CredentialSource } {
+  const workspace = ctx.workspace ?? workspaceDir(ctx.env);
+  // Codex: credentials the environment leaves empty come from this repository's .codex/servexa.local.json (see host.ts).
+  const local = ctx.config ? { env: ctx.env, source: 'environment' as const } : withLocalCredentials(ctx.env, workspace);
+  const config = ctx.config ?? loadConfig(local.env);
+  return { config, client: ctx.client ?? new ServexaClient(config), workspace, credentialSource: local.source };
 }
 
 const freshness = (fresh: { stale: boolean; ageSeconds: number | null }) => ({ stale: fresh.stale, ageSeconds: fresh.ageSeconds, ...(fresh.stale ? { warning: 'Servexa could not be reached; this is the last saved copy.' } : {}) });
@@ -160,10 +165,12 @@ export const TOOLS: ToolDefinition[] = [
       try {
         resolved = ctxFor(ctx);
       } catch (error) {
-        if (error instanceof ServexaError && error.code === 'NOT_CONFIGURED') return { plugin: { version: PLUGIN_VERSION }, configured: false, problem: error.message, hint: error.hint };
+        if (error instanceof ServexaError && error.code === 'NOT_CONFIGURED') {
+          return { plugin: { version: PLUGIN_VERSION }, configured: false, problem: error.message, hint: error.hint, workspace: ctx.workspace ?? workspaceDir(ctx.env), credentialsFile: credentialHome() };
+        }
         throw error;
       }
-      const { config, client, workspace } = resolved;
+      const { config, client, workspace, credentialSource } = resolved;
       const fresh = await client.contract();
       const lock = await readLock(workspace);
       const repository = compareToLock(lock, fresh.value);
@@ -177,7 +184,7 @@ export const TOOLS: ToolDefinition[] = [
               recorded: lock.application,
               token: tokenApplication,
               message: `This repository is recorded as "${lock.application.name}", but SERVEXA_GUIDE_TOKEN belongs to "${tokenApplication.name}".`,
-              hint: "A docs token is per application. Set this repository's own token in its .claude/settings.local.json (env), not in the shell profile; do not generate a new one if you still have it.",
+              hint: `A docs token is per application. Set this repository's own token in ${credentialHome()}, not in the shell profile; do not generate a new one if you still have it.`,
             }
           : null;
       return {
@@ -186,6 +193,7 @@ export const TOOLS: ToolDefinition[] = [
         server: {
           host: config.host,
           credential: config.credentialKind === 'guide-token' ? 'read-only docs token' : 'integration key (a docs token is recommended: it cannot submit tickets)',
+          credentialSource,
           release: fresh.value.release ? `v${fresh.value.release}` : null,
           revision: fresh.value.revision,
           contractHash: fresh.value.contractHash,
@@ -194,6 +202,8 @@ export const TOOLS: ToolDefinition[] = [
           routes: fresh.value.contract.routes.length,
         },
         ...freshness(fresh),
+        // The directory this server treats as the repository. Agents check it before writing: a server started elsewhere would record there.
+        workspace,
         repository,
         integratedRevision,
         verifyAvailable: Boolean(config.apiKey),
@@ -361,7 +371,7 @@ export const TOOLS: ToolDefinition[] = [
     name: 'servexa_record_integration',
     title: 'Record what was integrated',
     description:
-      'WRITES .servexa/integration.json and .servexa/contract.snapshot.json inside the repository: the revision and contract hash this repository now implements, the generated files (path + SHA-256, to tell later hand edits apart) and decisions. Call it at the end of /servexa:setup and /servexa:update, after tests pass. `managedFiles` are relative paths of the files the plugin created or changed.',
+      'WRITES .servexa/integration.json and .servexa/contract.snapshot.json inside the repository: the revision and contract hash this repository now implements, the generated files (path + SHA-256, to tell later hand edits apart) and decisions. Call it at the end of the setup and update workflows, after tests pass. `managedFiles` are relative paths of the files the plugin created or changed.',
     inputSchema: { type: 'object', properties: { managedFiles: { type: 'array', items: { type: 'string' }, maxItems: 500 }, decisions: { type: 'object' } }, required: ['managedFiles'], additionalProperties: false },
     readOnly: false,
     handler: async (args, ctx) => {
@@ -378,7 +388,7 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'servexa_check_managed_files',
     title: 'Which generated files were hand-edited',
-    description: 'Compare the files recorded in .servexa/integration.json with what is on disk: unchanged, edited (by hand since the plugin wrote them) or missing. /servexa:update uses it to leave hand edits alone.',
+    description: 'Compare the files recorded in .servexa/integration.json with what is on disk: unchanged, edited (by hand since the plugin wrote them) or missing. The update workflow uses it to leave hand edits alone.',
     inputSchema: emptyObject,
     readOnly: true,
     handler: async (_args, ctx) => {

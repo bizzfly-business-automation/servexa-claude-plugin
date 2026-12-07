@@ -1,0 +1,14 @@
+{
+  "name": "servexa",
+  "interface": { "displayName": "Servexa" },
+  "plugins": [
+    {
+      "name": "servexa",
+      "source": { "source": "local", "path": "./plugins/servexa-codex" },
+      "description": "Connect any application to Servexa and keep the integration current: $servexa-setup, $servexa-update and $servexa-status, backed by an MCP server that reads the live contract of your Servexa deployment.",
+      "version": "0.1.6",
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Developer Tools"
+    }
+  ]
+}

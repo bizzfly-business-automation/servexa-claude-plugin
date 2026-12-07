@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ServexaError } from './errors.ts';
+import { credentialHome } from './host.ts';
 
 export interface Config {
   /** The Servexa API base including its prefix, no trailing slash, e.g. `https://servexa.example/api/v1`. */
@@ -48,7 +49,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const apiKey = env.SERVEXA_API_KEY?.trim() || undefined;
   if (!guideToken && !apiKey) {
     throw new ServexaError('NOT_CONFIGURED', 'No Servexa credential is set.', {
-      hint: "Set this application's docs token as SERVEXA_GUIDE_TOKEN in this repository's .claude/settings.local.json (env; never committed). A token is per application, so not in the shell profile. No token yet: Servexa > Applications > your application > Integration > Docs token.",
+      hint: `Set this application's docs token as SERVEXA_GUIDE_TOKEN in ${credentialHome()}. A token is per application, so not in the shell profile. No token yet: Servexa > Applications > your application > Integration > Docs token.`,
     });
   }
   if (guideToken && !guideToken.startsWith('sgt_')) {

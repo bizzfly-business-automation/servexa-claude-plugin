@@ -111,7 +111,7 @@ describe('the real process over stdio', () => {
     const check = await run(['--check']);
     assert.equal(check.code, 20);
     assert.equal(JSON.parse(check.out).code, 'NOT_RECORDED');
-    assert.equal((await run(['--version'])).out.trim(), '0.1.5');
+    assert.equal((await run(['--version'])).out.trim(), '0.1.6');
   });
 });
 

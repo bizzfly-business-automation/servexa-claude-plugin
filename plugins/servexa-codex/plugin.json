@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "servexa",
+  "version": "0.1.6",
+  "description": "Connect an application to Servexa (the Connect Support page - chats, tickets, feature suggestions, files - the login-page chat launcher, webhooks) and keep it current. Skills: $servexa-setup, $servexa-update, $servexa-status. Reads the live integration contract of your Servexa deployment through a bundled MCP server.",
+  "author": { "name": "Servexa maintainers" },
+  "keywords": ["servexa", "integration", "support", "mcp"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Servexa",
+        "shortDescription": "Connect an application to Servexa and keep the integration current.",
+        "longDescription": "Sets up and updates a repository's Servexa integration from the live contract of your Servexa deployment: audit, plan with approval gates, the Super Admin \"Servexa Integration\" page, the Connect Support page and the login-page chat launcher. $servexa-status checks whether the repository is current.",
+        "developerName": "Servexa maintainers",
+        "category": "Developer Tools",
+        "capabilities": ["Read", "Write"],
+        "defaultPrompt": "Check this repository's Servexa integration with $servexa-status"
+      }
+    }
+  }
+}

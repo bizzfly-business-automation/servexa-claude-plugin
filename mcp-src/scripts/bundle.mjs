@@ -1,9 +1,10 @@
 /**
- * Builds the one file the Claude plugin ships: plugins/servexa/mcp/servexa-mcp.mjs (the MCP server, every dependency
- * inlined - there are none beyond Node itself) and mcp/RELEASE.json (version + SHA-256 of that file).
+ * Builds the one file the plugins ship: mcp/servexa-mcp.mjs (the MCP server, every dependency inlined - there are none beyond
+ * Node itself) and mcp/RELEASE.json (version + SHA-256 of that file), written byte for byte the same into the Claude plugin
+ * (plugins/servexa) and the Codex plugin (plugins/servexa-codex, which starts it with --client=codex).
  *
- *   node scripts/bundle.mjs           write both files
- *   node scripts/bundle.mjs --check   build in memory and fail (exit 1) if the committed files differ - CI runs this
+ *   node scripts/bundle.mjs           write both files into both plugins
+ *   node scripts/bundle.mjs --check   build in memory and fail (exit 1) if any committed copy differs - CI runs this
  *
  * Nothing is published to a package registry: the bundle is committed into the plugin directory and travels with the plugin.
  * esbuild is a build-time tool only (a devDependency of mcp-src); it is not part of the shipped file.
@@ -17,9 +18,10 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const packageDir = resolve(here, '..');
 const repoRoot = resolve(packageDir, '..');
-const outDir = join(repoRoot, 'plugins', 'servexa', 'mcp');
-const bundlePath = join(outDir, 'servexa-mcp.mjs');
-const releasePath = join(outDir, 'RELEASE.json');
+const targets = ['servexa', 'servexa-codex'].map((plugin) => {
+  const outDir = join(repoRoot, 'plugins', plugin, 'mcp');
+  return { label: `plugins/${plugin}/mcp`, outDir, bundlePath: join(outDir, 'servexa-mcp.mjs'), releasePath: join(outDir, 'RELEASE.json') };
+});
 
 function loadEsbuild() {
   try {
@@ -53,16 +55,20 @@ const read = (path) => (existsSync(path) ? readFileSync(path, 'utf8').replace(/\
 
 if (process.argv.includes('--check')) {
   const problems = [];
-  if (read(bundlePath) !== bundle) problems.push('plugins/servexa/mcp/servexa-mcp.mjs differs from a fresh build of mcp-src/src');
-  if (read(releasePath) !== release) problems.push('plugins/servexa/mcp/RELEASE.json differs from a fresh build');
+  for (const { label, bundlePath, releasePath } of targets) {
+    if (read(bundlePath) !== bundle) problems.push(`${label}/servexa-mcp.mjs differs from a fresh build of mcp-src/src`);
+    if (read(releasePath) !== release) problems.push(`${label}/RELEASE.json differs from a fresh build`);
+  }
   if (problems.length) {
     console.error(`${problems.join('\n')}\nRun: npm run build (in mcp-src)`);
     process.exit(1);
   }
-  console.log(`servexa-mcp ${version}: the committed bundle matches its sources.`);
+  console.log(`servexa-mcp ${version}: the committed bundles match their sources.`);
 } else {
-  mkdirSync(outDir, { recursive: true });
-  writeFileSync(bundlePath, bundle, 'utf8');
-  writeFileSync(releasePath, release, 'utf8');
-  console.log(`servexa-mcp ${version}: wrote ${bundlePath} (${bundle.length} bytes) and RELEASE.json`);
+  for (const { outDir, bundlePath, releasePath } of targets) {
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(bundlePath, bundle, 'utf8');
+    writeFileSync(releasePath, release, 'utf8');
+    console.log(`servexa-mcp ${version}: wrote ${bundlePath} (${bundle.length} bytes) and RELEASE.json`);
+  }
 }
