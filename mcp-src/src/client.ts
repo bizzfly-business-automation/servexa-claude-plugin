@@ -3,6 +3,7 @@ import type { Config } from './config.ts';
 import { ServexaError } from './errors.ts';
 import { changelogEntriesSince, normaliseSectionId, parseGuideSections, sectionText } from './guide-sections.ts';
 import type { ChangelogEntry, GuideSection } from './guide-sections.ts';
+import { clientLabel, credentialHome } from './host.ts';
 import { servexaRequest } from './http.ts';
 import type { FetchLike, HttpResult } from './http.ts';
 import { PLUGIN_VERSION, SUPPORTED_CONTRACT_SCHEMA, versionLessThan } from './version.ts';
@@ -119,7 +120,7 @@ export function errorForStatus(result: HttpResult, what: string): ServexaError {
     case 401:
       return new ServexaError('UNAUTHORIZED', 'Servexa rejected the credential (invalid, rotated or revoked, or the integration is revoked).', {
         status: 401,
-        hint: "A docs token belongs to ONE application. First check that SERVEXA_GUIDE_TOKEN is this repository's own token (set it per repository in .claude/settings.local.json, not in the shell profile). Only if it was lost or revoked, create a new one in Servexa (Applications > your application > Integration > Docs token).",
+        hint: `A docs token belongs to ONE application. First check that SERVEXA_GUIDE_TOKEN is this repository's own token (set it per repository in ${credentialHome()}, not in the shell profile). Only if it was lost or revoked, create a new one in Servexa (Applications > your application > Integration > Docs token).`,
       });
     case 404:
       return new ServexaError('NOT_FOUND', `Servexa has no ${what}.`, { status: 404 });
@@ -151,7 +152,7 @@ export class ServexaClient {
   private assertCompatible(answer: ContractAnswer): void {
     if (answer.kind !== 'servexa-integration-contract') throw new ServexaError('BAD_RESPONSE', 'Servexa answered with something that is not an integration contract.');
     if (answer.schemaVersion > SUPPORTED_CONTRACT_SCHEMA || versionLessThan(PLUGIN_VERSION, answer.minPluginVersion)) {
-      throw new ServexaError('INCOMPATIBLE_PLUGIN', `This Servexa needs Claude plugin ${answer.minPluginVersion} or newer (this is ${PLUGIN_VERSION}).`, {
+      throw new ServexaError('INCOMPATIBLE_PLUGIN', `This Servexa needs ${clientLabel()} plugin ${answer.minPluginVersion} or newer (this is ${PLUGIN_VERSION}).`, {
         hint: 'Update the plugin: /plugin update servexa',
       });
     }

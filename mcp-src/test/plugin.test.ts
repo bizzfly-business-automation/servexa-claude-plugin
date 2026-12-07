@@ -9,6 +9,7 @@ import { PLUGIN_VERSION } from '../src/version.ts';
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..', '..');
 const pluginRoot = join(repo, 'plugins', 'servexa');
+const codexRoot = join(repo, 'plugins', 'servexa-codex');
 
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -16,7 +17,8 @@ function walk(dir: string): string[] {
     return statSync(full).isDirectory() ? walk(full) : [full];
   });
 }
-const markdown = walk(pluginRoot).filter((file) => file.endsWith('.md'));
+// Both plugins: the Claude one and its Codex port carry the same instructions, so they are held to the same checks.
+const markdown = [...walk(pluginRoot), ...walk(codexRoot)].filter((file) => file.endsWith('.md'));
 const readJson = (path: string) => JSON.parse(readFileSync(path, 'utf8')) as Record<string, any>;
 const frontMatter = (text: string): Record<string, string> => {
   const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
@@ -76,8 +78,77 @@ describe('the plugin package', () => {
   });
 
   it('contains no credential-shaped strings', () => {
-    for (const file of walk(pluginRoot).filter((f) => !f.endsWith('.mjs'))) {
-      assert.doesNotMatch(readFileSync(file, 'utf8'), /\b(?:sgt|scs)_[0-9a-f]{16,}\b|\bsk_(?:live|test)_[A-Za-z0-9]{8,}/, relative(pluginRoot, file));
+    for (const file of [...walk(pluginRoot), ...walk(codexRoot)].filter((f) => !f.endsWith('.mjs'))) {
+      assert.doesNotMatch(readFileSync(file, 'utf8'), /\b(?:sgt|scs)_[0-9a-f]{16,}\b|\bsk_(?:live|test)_[A-Za-z0-9]{8,}/, relative(repo, file));
+    }
+  });
+});
+
+describe('the Codex plugin package', () => {
+  const skills = ['servexa-setup', 'servexa-update', 'servexa-status', 'servexa-repo-audit', 'servexa-integration'];
+  const skillFile = (name: string) => join(codexRoot, 'skills', name, 'SKILL.md');
+
+  it('has a portable manifest and a Codex marketplace entry, on the same version as everything else', () => {
+    const plugin = readJson(join(codexRoot, 'plugin.json'));
+    assert.equal(plugin.name, 'servexa');
+    assert.equal(plugin.version, PLUGIN_VERSION);
+    assert.ok(plugin.description);
+    assert.equal(plugin.extensions['com.openai'].interface.displayName, 'Servexa');
+    const marketplace = readJson(join(repo, '.agents', 'plugins', 'marketplace.json'));
+    const entry = marketplace.plugins.find((p: { name: string }) => p.name === 'servexa');
+    assert.deepEqual(entry.source, { source: 'local', path: './plugins/servexa-codex' });
+    assert.equal(entry.version, PLUGIN_VERSION);
+    assert.ok(entry.policy?.installation && entry.category);
+    assert.ok(existsSync(join(repo, entry.source.path, 'plugin.json')));
+  });
+
+  it('starts the same bundle as the Claude plugin, as Codex, without moving its working directory', () => {
+    const server = readJson(join(codexRoot, 'mcp.json')).mcpServers.servexa;
+    assert.equal(server.type, 'stdio');
+    assert.equal(server.command, 'node');
+    assert.deepEqual(server.args, ['${PLUGIN_ROOT}/mcp/servexa-mcp.mjs', '--client=codex']);
+    // The server treats its working directory as the repository: a cwd of ${PLUGIN_ROOT} would record .servexa/ inside the plugin.
+    assert.equal(server.cwd, undefined);
+    assert.ok(!JSON.stringify(server).includes('CLAUDE_PLUGIN_ROOT'));
+    for (const file of ['servexa-mcp.mjs', 'RELEASE.json']) {
+      assert.equal(readFileSync(join(codexRoot, 'mcp', file), 'utf8'), readFileSync(join(pluginRoot, 'mcp', file), 'utf8'), file);
+    }
+  });
+
+  it('turns every Claude command and the agent into a skill whose name is its folder', () => {
+    for (const name of skills) {
+      const meta = frontMatter(readFileSync(skillFile(name), 'utf8'));
+      assert.equal(meta.name, name);
+      assert.ok(meta.description, name);
+    }
+    for (const stack of readdirSync(join(pluginRoot, 'skills', 'servexa-integration', 'stacks'))) {
+      assert.equal(
+        readFileSync(join(codexRoot, 'skills', 'servexa-integration', 'stacks', stack), 'utf8'),
+        readFileSync(join(pluginRoot, 'skills', 'servexa-integration', 'stacks', stack), 'utf8'),
+        `stack playbook ${stack} matches the Claude plugin`,
+      );
+    }
+    const setup = readFileSync(skillFile('servexa-setup'), 'utf8');
+    for (const name of ['servexa_status', 'servexa_get_capabilities', 'servexa_get_contract', 'servexa_record_integration']) assert.ok(setup.includes(name), name);
+    const update = readFileSync(skillFile('servexa-update'), 'utf8');
+    for (const name of ['servexa_get_changes', 'servexa_check_managed_files', 'servexa_record_integration']) assert.ok(update.includes(name), name);
+    // The approval gates survive the port.
+    assert.match(setup, /APPROVAL GATE 1/);
+    assert.match(setup, /APPROVAL GATE 2/);
+    assert.match(update, /APPROVAL GATE/);
+  });
+
+  it('keeps no Claude-only wiring in the Codex skills, and checks the repository and the credentials file before writing', () => {
+    for (const file of walk(join(codexRoot, 'skills')).filter((f) => f.endsWith('.md'))) {
+      const text = readFileSync(file, 'utf8');
+      for (const leftover of ['/servexa:', '$ARGUMENTS', 'argument-hint', '.claude/settings', 'CLAUDE_PLUGIN_ROOT', 'Claude Code', 'repo-auditor']) {
+        assert.ok(!text.includes(leftover), `${relative(codexRoot, file)} still mentions ${leftover}`);
+      }
+    }
+    for (const name of ['servexa-setup', 'servexa-update', 'servexa-status']) {
+      const text = readFileSync(skillFile(name), 'utf8');
+      assert.match(text, /`workspace`/, `${name} checks which directory the server treats as the repository`);
+      assert.match(text, /\.codex\/servexa\.local\.json/, `${name} names the credentials file`);
     }
   });
 });

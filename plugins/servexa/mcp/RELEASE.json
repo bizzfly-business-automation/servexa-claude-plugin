@@ -1,6 +1,6 @@
 {
-  "pluginVersion": "0.1.5",
+  "pluginVersion": "0.1.6",
   "bundle": "servexa-mcp.mjs",
-  "sha256": "2fc8077782c50d1b1ee5a9fd00fec7d12d8d0af15c468c560cf752869476882b",
+  "sha256": "4e07f6bcb382cba0dc7cba237cfc503ab45d3a15677e14ef3d6504abebc94415",
   "node": ">=20"
 }

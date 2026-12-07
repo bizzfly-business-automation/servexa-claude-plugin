@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "servexa": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/mcp/servexa-mcp.mjs", "--client=codex"],
+      "env_vars": ["SERVEXA_BASE_URL", "SERVEXA_GUIDE_TOKEN", "SERVEXA_API_KEY", "SERVEXA_PROJECT_DIR"]
+    }
+  }
+}
