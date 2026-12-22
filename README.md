@@ -65,6 +65,11 @@ page - separate from the integration token), replay-protected, confined to an al
 written to the encrypted settings store, and recorded in a local audit log; no secret is ever
 logged or returned.
 
+When the Servexa deployment is new enough, the generated backend also **reports its own endpoint
+address** to Servexa at start-up (a background `PUT`, integration key only), so the Super Admin's
+form is pre-filled instead of typed per tenant - the Super Admin still confirms it once by saving,
+so a report is a suggestion, never a redirect.
+
 This half needs a matching **Servexa-side** feature (a Super Admin panel that signs and sends the
 push). Until your Servexa deployment serves it, capabilities report it unavailable and the plugin
 builds nothing for it.
