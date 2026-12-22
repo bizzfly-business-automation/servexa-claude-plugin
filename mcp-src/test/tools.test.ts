@@ -92,6 +92,7 @@ describe('contract tools', () => {
   it('classifies routes into areas', () => {
     assert.equal(areaOf({ path: '/external-chat/conversations/:id' }), 'chat');
     assert.equal(areaOf({ path: '/public/pre-login-issues/capabilities' }), 'pre-login');
+    assert.equal(areaOf({ path: '/integrations/provisioning/push' }), 'provisioning');
     assert.equal(areaOf({ path: '/integrations/contract/diff' }), 'tooling');
   });
 

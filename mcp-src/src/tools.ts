@@ -35,7 +35,7 @@ export interface ToolDefinition {
   handler: (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>;
 }
 
-export const AREAS = ['all', 'auth', 'tickets', 'features', 'pre-login', 'chat', 'chatwoot', 'config', 'tooling'] as const;
+export const AREAS = ['all', 'auth', 'tickets', 'features', 'pre-login', 'chat', 'chatwoot', 'config', 'provisioning', 'tooling'] as const;
 export type Area = (typeof AREAS)[number];
 
 /** Which part of the integration a route belongs to, by address. */
@@ -46,6 +46,7 @@ export function areaOf(route: Pick<PublicRoute, 'path'>): Exclude<Area, 'all'> {
   if (path.startsWith('/integrations/connection')) return 'auth';
   if (path.startsWith('/public/pre-login-issues')) return 'pre-login';
   if (path.startsWith('/public/integration-config')) return 'config';
+  if (path.startsWith('/integrations/provisioning')) return 'provisioning';
   if (path.startsWith('/public/chatwoot') || path.startsWith('/integrations/chatwoot')) return 'chatwoot';
   if (path.startsWith('/integrations/chat') || path.startsWith('/public/chat') || path.startsWith('/external-chat')) return 'chat';
   return 'tooling'; // /integrations/guide*, /integrations/contract*, /integrations/capabilities
@@ -216,7 +217,7 @@ export const TOOLS: ToolDefinition[] = [
     name: 'servexa_get_contract',
     title: 'Get integration contract',
     description:
-      'The routes an integration calls: credential, rate limit, feature flag, success status and request body fields with their validation rules. `area` narrows it (auth, tickets, features, pre-login, chat, chatwoot, config, tooling). format "summary" (default) lists routes only; "full" adds request bodies and response fields.',
+      'The routes an integration calls: credential, rate limit, feature flag, success status and request body fields with their validation rules. `area` narrows it (auth, tickets, features, pre-login, chat, chatwoot, config, provisioning, tooling). format "summary" (default) lists routes only; "full" adds request bodies and response fields.',
     inputSchema: { type: 'object', properties: { area: areaProperty, format: { type: 'string', enum: ['summary', 'full'] } }, additionalProperties: false },
     readOnly: true,
     handler: async (args, ctx) => {
