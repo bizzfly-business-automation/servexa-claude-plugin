@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "servexa",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Connect an application to Servexa (the Connect Support page - chats, tickets, feature suggestions, files - the login-page chat launcher, webhooks) and keep it current. Skills: $servexa-setup, $servexa-update, $servexa-status. Reads the live integration contract of your Servexa deployment through a bundled MCP server.",
   "author": { "name": "Servexa maintainers" },
   "keywords": ["servexa", "integration", "support", "mcp"],
