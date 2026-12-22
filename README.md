@@ -6,7 +6,7 @@ You need a running Servexa deployment and a read-only **Docs token** from its Su
 
 | Command | What it does |
 |---|---|
-| `/servexa:setup` | Audits the repository, shows you what it would delete and what it would build, then builds the Super Admin "Servexa Integration" page, the connection lifecycle, support tickets, feature suggestions, pre-login "Report an Issue", optional webhooks and chat - with tests and a report. Use `--dry-run` to see the plan only. |
+| `/servexa:setup` | Audits the repository, shows you what it would delete and what it would build, then builds the Super Admin "Servexa Integration" page, the connection lifecycle, support tickets, feature suggestions, pre-login "Report an Issue", optional webhooks, optional remote config provisioning and chat - with tests and a report. Use `--dry-run` to see the plan only. |
 | `/servexa:update` | Compares the repository with the current Servexa revision (classified: breaking / behavioural / additive), plans the changes, applies them on a branch, leaves hand-edited files alone, runs the tests. Also adopts a repository that still uses the old Markdown guide. |
 | `/servexa:status` | Read-only: is this repository current? |
 
@@ -49,6 +49,25 @@ Never paste a token into the chat. The plugin never asks for one, never prints o
 - The code the commands generate, each file starting with a `servexa-managed` comment.
 - `.servexa/integration.json` (the application it belongs to, revision, contract hash, generated files with SHA-256, decisions) and `.servexa/contract.snapshot.json` (the contract at that moment). No secrets. **Commit both**: `/servexa:update` uses them to tell a hand edit from a generated file and to compute an exact diff.
 - `SERVEXA-SETUP-REPORT.md` / `SERVEXA-UPDATE-REPORT.md`.
+
+## Remote config provisioning (optional)
+
+Normally a Super Admin on the *consumer* side types the Base URL and integration token into the
+"Servexa Integration" page. When your Servexa deployment offers it, `/servexa:setup` can instead
+build a small inbound endpoint so a **Servexa Super Admin pushes that configuration in** - Base URL,
+token, Public Issue Code, webhook secret and feature toggles - and the application applies it
+automatically.
+
+It is built only when `servexa_get_capabilities` reports it available and you opt in, and it is
+**off by default**: a toggle on the "Servexa Integration" page is the opt-in and the kill switch.
+Every push is signed (HMAC over the raw bytes, using a **provisioning secret** you set once on that
+page - separate from the integration token), replay-protected, confined to an allow-list of fields,
+written to the encrypted settings store, and recorded in a local audit log; no secret is ever
+logged or returned.
+
+This half needs a matching **Servexa-side** feature (a Super Admin panel that signs and sends the
+push). Until your Servexa deployment serves it, capabilities report it unavailable and the plugin
+builds nothing for it.
 
 ## CI check (optional)
 
