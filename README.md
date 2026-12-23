@@ -68,7 +68,12 @@ logged or returned.
 When the Servexa deployment is new enough, the generated backend also **reports its own endpoint
 address** to Servexa at start-up (a background `PUT`, integration key only), so the Super Admin's
 form is pre-filled instead of typed per tenant - the Super Admin still confirms it once by saving,
-so a report is a suggestion, never a redirect.
+so a report is a suggestion, never a redirect. The address is `SERVEXA_PROVISIONING_URL` when set,
+otherwise the setting the backend already uses for its own public address (the audit finds which
+one) plus the route path. A missing, `http://` or internal address is never sent: the "Servexa
+Integration" page names the setting to change. Setup and update check the address before
+finishing and add `SERVEXA_PROVISIONING_URL` to `.env.example` when it is needed. A
+`SERVEXA_BASE_URL` that answers `405` or HTML is reported as Servexa's website, not its API.
 
 This half needs a matching **Servexa-side** feature (a Super Admin panel that signs and sends the
 push). Until your Servexa deployment serves it, capabilities report it unavailable and the plugin
